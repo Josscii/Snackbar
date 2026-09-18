@@ -20,7 +20,6 @@ public struct SnackbarItem: Equatable {
     var duration: Double
     var showProgress: Bool
     var showCloseButton: Bool
-    var bottomInset: CGFloat?
     var action: SnackbarItemAction?
 
     public static func == (lhs: SnackbarItem, rhs: SnackbarItem) -> Bool {
@@ -43,11 +42,10 @@ public class SnackbarState: ObservableObject {
         duration: Double = 1.5,
         showProgress: Bool = false,
         showCloseButton: Bool = false,
-        bottomInset: CGFloat? = nil,
         action: SnackbarItemAction? = nil)
     {
         withAnimation {
-            let item = SnackbarItem(text: text, duration: duration, showProgress: showProgress, showCloseButton: showCloseButton, bottomInset: bottomInset, action: action)
+            let item = SnackbarItem(text: text, duration: duration, showProgress: showProgress, showCloseButton: showCloseButton, action: action)
             pendingItems = [item]
         }
     }
@@ -64,6 +62,8 @@ public class SnackbarState: ObservableObject {
 }
 
 struct Snackbar: View {
+    var avoidanceBottomInset: CGFloat = 0
+
     @EnvironmentObject private var state: SnackbarState
 
     @Environment(\.colorScheme) var colorScheme
@@ -114,7 +114,7 @@ struct Snackbar: View {
                 .background(backgroundColor.shadow(.drop(radius: 6)))
                 .clipShape(.rect(cornerRadius: 4))
                 .padding()
-                .safeAreaPadding(.bottom, item.bottomInset ?? childSafeAreaBottomInset)
+                .safeAreaPadding(.bottom, max(childSafeAreaBottomInset, avoidanceBottomInset))
                 .transition(.opacity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea()
@@ -167,17 +167,37 @@ private extension UIViewController {
 }
 #endif
 
+private struct SnackbarAvoidancePreferenceKey: PreferenceKey {
+    static var defaultValue: [Anchor<CGRect>] { [] }
+
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
 public struct UseSnackbar: ViewModifier {
     public func body(content: Content) -> some View {
-        ZStack {
-            content
+        content
+            .overlayPreferenceValue(SnackbarAvoidancePreferenceKey.self) { anchors in
+                GeometryReader { proxy in
+                    let bottomInset = anchors.reduce(CGFloat.zero) { inset, anchor in
+                        let frame = proxy[anchor]
+                        guard frame.height > 0 else { return inset }
+                        return max(inset, proxy.size.height - frame.minY)
+                    }
 
-            Snackbar()
-        }
+                    Snackbar(avoidanceBottomInset: bottomInset)
+                }
+                .ignoresSafeArea()
+            }
     }
 }
 
 public extension View {
+    func snackbarAvoidanceArea(isEnabled: Bool = true) -> some View {
+        anchorPreference(key: SnackbarAvoidancePreferenceKey.self, value: .bounds) { isEnabled ? [$0] : [] }
+    }
+
     func useSnackbar(_ state: SnackbarState = SnackbarState.shared) -> some View {
         modifier(UseSnackbar())
             .environmentObject(state)
